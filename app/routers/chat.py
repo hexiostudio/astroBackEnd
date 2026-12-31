@@ -1,5 +1,9 @@
+import uuid
+
 from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import and_, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ..astro.chart import chart_payload, chat_chart_context
@@ -8,9 +12,10 @@ from ..astro.numerology import life_path, name_number
 from ..db import get_db
 from ..deps import current_user, require_product
 from ..errors import ApiError
-from ..models import Companion, Conversation, Kundali, Message, User
+from ..models import Answer, Companion, Conversation, Kundali, Message, User
 from ..openai_chat import CRISIS_REPLY, complete, is_crisis
 from ..payloads import conversation_payload, message_payload
+from ..usage import require_message_quota
 
 router = APIRouter(prefix='/api/v1/products/{product}', tags=['chat'])
 
@@ -45,6 +50,33 @@ def _ensure_opening(db: Session, conversation: Conversation) -> None:
         body=conversation.companion.opening_message,
     ))
     db.commit()
+
+
+def _sent(user_message: Message, reply: Message) -> dict:
+    return {'user_message': message_payload(user_message), 'assistant_message': message_payload(reply)}
+
+
+def _message_for_key(db: Session, conversation: Conversation, key: str) -> Message | None:
+    return (
+        db.query(Message)
+        .filter(Message.conversation_id == conversation.id, Message.idempotency_key == key)
+        .order_by(Message.created_at.asc())
+        .first()
+    )
+
+
+def _reply_to(db: Session, message: Message) -> Message | None:
+    answer = db.get(Answer, message.id)
+    if answer:
+        return db.get(Message, answer.assistant_message_id)
+    # Crisis replies, and messages from before the answers table: the reply is the very next message.
+    following = (
+        db.query(Message)
+        .filter(Message.conversation_id == message.conversation_id, Message.created_at > message.created_at)
+        .order_by(Message.created_at.asc())
+        .first()
+    )
+    return following if following and following.author == 'assistant' else None
 
 
 def _system_prompt(db: Session, user: User, companion: Companion) -> str:
@@ -121,19 +153,28 @@ def list_messages(
     product: str,
     conversation_id: str,
     limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
     require_product(product)
     conversation = _conversation(db, user, conversation_id)
-    rows = (
-        db.query(Message)
-        .filter(Message.conversation_id == conversation.id)
-        .order_by(Message.created_at.asc())
-        .limit(limit)
-        .all()
-    )
-    return {'results': [message_payload(row) for row in rows], 'next_cursor': None}
+    query = db.query(Message).filter(Message.conversation_id == conversation.id)
+    if cursor:
+        before = query.filter(Message.id == cursor).first()
+        if before is None:
+            raise ApiError(404, 'not_found', 'Message not found.')
+        query = query.filter(or_(
+            Message.created_at < before.created_at,
+            and_(Message.created_at == before.created_at, Message.id < before.id),
+        ))
+    # Newest page first, shown oldest to newest. next_cursor loads the page before it.
+    rows = query.order_by(Message.created_at.desc(), Message.id.desc()).limit(limit + 1).all()
+    page = rows[:limit][::-1]
+    return {
+        'results': [message_payload(row) for row in page],
+        'next_cursor': page[0].id if len(rows) > limit else None,
+    }
 
 
 @router.get('/conversations/{conversation_id}/suggestions')
@@ -162,45 +203,59 @@ def send_message(
     text = body.text.strip()
     if not text:
         raise ApiError(422, 'validation_error', 'Some fields are invalid.', {'text': 'Enter a message.'})
+    user_message = None
     if idempotency_key:
-        prior = (
-            db.query(Message)
-            .filter(Message.conversation_id == conversation.id, Message.idempotency_key == idempotency_key)
-            .first()
-        )
-        if prior:
-            reply = (
-                db.query(Message)
-                .filter(Message.conversation_id == conversation.id, Message.author == 'assistant', Message.created_at >= prior.created_at)
-                .order_by(Message.created_at.asc())
-                .first()
-            )
-            if reply:
-                return {'user_message': message_payload(prior), 'assistant_message': message_payload(reply)}
-    user_message = Message(
-        conversation_id=conversation.id, author='user', body=text, idempotency_key=idempotency_key,
-    )
-    db.add(user_message)
-    db.commit()
-    db.refresh(user_message)
-    if is_crisis(text):
+        user_message = _message_for_key(db, conversation, idempotency_key)
+        reply = _reply_to(db, user_message) if user_message else None
+        if reply:
+            return _sent(user_message, reply)
+    crisis = is_crisis(user_message.body if user_message else text)
+    if not crisis:
+        require_message_quota(db, user)
+    if user_message is None:
+        user_message = Message(conversation_id=conversation.id, author='user', body=text, idempotency_key=idempotency_key)
+        if idempotency_key:
+            # The same key always gives the same id, so two requests at once cannot store it twice.
+            user_message.id = str(uuid.uuid5(uuid.UUID(conversation.id), idempotency_key))
+        db.add(user_message)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise ApiError(409, 'message_in_progress', 'This message is already being answered.') from exc
+        db.refresh(user_message)
+    if crisis:
         reply_text = CRISIS_REPLY
     else:
         history = (
             db.query(Message)
-            .filter(Message.conversation_id == conversation.id)
-            .order_by(Message.created_at.asc())
+            .filter(Message.conversation_id == conversation.id, Message.id != user_message.id)
+            .order_by(Message.created_at.desc())
+            .limit(19)
             .all()
         )
         messages = [{'role': 'system', 'content': _system_prompt(db, user, conversation.companion)}]
-        for item in history[-20:]:
+        for item in [*reversed(history), user_message]:
             messages.append({'role': 'assistant' if item.author == 'assistant' else 'user', 'content': item.body})
+        db.commit()  # do not hold a read transaction open while waiting for OpenAI
         reply_text = complete(messages)
     assistant = Message(conversation_id=conversation.id, author='assistant', body=reply_text)
     db.add(assistant)
-    db.commit()
+    try:
+        db.flush()
+        if not crisis:
+            db.add(Answer(user_message_id=user_message.id, assistant_message_id=assistant.id, user_id=user.id))
+        db.commit()
+    except IntegrityError:
+        # A retry of the same message was answered first. Return that answer.
+        db.rollback()
+        user_message = _message_for_key(db, conversation, idempotency_key or '')
+        reply = _reply_to(db, user_message) if user_message else None
+        if reply is None:
+            raise
+        return _sent(user_message, reply)
     db.refresh(assistant)
-    return {'user_message': message_payload(user_message), 'assistant_message': message_payload(assistant)}
+    return _sent(user_message, assistant)
 
 
 @router.put('/conversations/{conversation_id}/messages/{message_id}/like')

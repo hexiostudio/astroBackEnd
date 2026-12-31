@@ -31,6 +31,20 @@ Restart Expo after changing that file.
 
 Set `OPENAI_API_KEY` in `.env`. Empty key makes `POST .../messages` return `503 generation_unavailable`.
 
+If OpenAI rejects a call, the app gets `503 generation_failed` and the server's `stderr.log` shows OpenAI's error code. Unanswered messages do not count toward the monthly limit (`MONTHLY_MESSAGE_LIMIT`, default 500).
+
+## Purchases
+
+- `POST /products/{product}/purchases/verify` and `/purchases/restore` check Apple's signature on `signed_transaction`. No App Store key is needed. Only the signed data is trusted; other fields are ignored. Google Play purchases are not supported yet.
+- In App Store Connect, set the App Store Server Notifications (Version 2) URL, for Production and Sandbox, to `https://astro.photoaistudios.com/api/v1/apple/notifications`. Without it, refunds and turned-off auto-renew are not seen.
+
+## Sign-in and password reset
+
+- `POST /auth/social/apple` and `/auth/social/google` take `identity_token`, and optionally `nonce`, `display_name` and `date_of_birth`. They reply like login. Google also needs `GOOGLE_CLIENT_IDS` (comma-separated) in `.env`.
+- `POST /auth/password-reset/request` takes `email` and mails a 6-digit code. `POST /auth/password-reset/confirm` takes `email`, `code` and `new_password`.
+- Mail goes through the server's sendmail from `MAIL_FROM`. To use a mailbox instead, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME` and `SMTP_PASSWORD`.
+- `DELETE /me` deletes the account and its data and returns 204.
+
 ## Tests
 
 ```powershell
