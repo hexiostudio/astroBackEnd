@@ -45,9 +45,11 @@ def verify_identity(provider: str, token: str, nonce: str = '') -> dict:
         raise ApiError(503, 'social_unavailable', f'{provider.title()} could not be reached. Try again.') from exc
     except jwt.PyJWTError as exc:
         raise ApiError(422, 'invalid_identity_token', f'{provider.title()} sign-in could not be verified.') from exc
-    if nonce:
-        # Apps send the raw nonce here and usually give the provider its SHA-256.
-        expected = {nonce, hashlib.sha256(nonce.encode()).hexdigest()}
-        if not any(hmac.compare_digest(str(claims.get('nonce') or '').encode(), item.encode()) for item in expected):
+    claimed = str(claims.get('nonce') or '')
+    if claimed or nonce:
+        # The app sends the raw nonce. Apple is given its SHA-256, Google the raw value.
+        # Never accept the claim itself for Apple: anyone holding the token can read it.
+        expected = hashlib.sha256(nonce.encode()).hexdigest() if provider == 'apple' else nonce
+        if not nonce or not hmac.compare_digest(claimed.encode(), expected.encode()):
             raise ApiError(422, 'invalid_identity_token', f'{provider.title()} sign-in could not be verified.')
     return claims
