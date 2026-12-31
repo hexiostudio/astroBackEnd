@@ -1,0 +1,46 @@
+name: Deploy to cPanel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: deploy-cpanel
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run tests
+        run: |
+          pip install -r requirements.txt
+          python -m pytest -q
+
+      - name: Mark the app for restart
+        run: |
+          rm -rf data .pytest_cache passenger_error.log
+          find . -name __pycache__ -type d -exec rm -rf {} +
+          mkdir -p tmp
+          echo "$GITHUB_SHA" > tmp/restart.txt
+
+      - name: Upload over FTPS
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          server-dir: ./
+          exclude: |
+            **/.git*
+            **/.git*/**
+            tests/**
+            .env
+            .env.*
+            data/**
