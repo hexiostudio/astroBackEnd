@@ -12,6 +12,7 @@ from ..db import get_db
 from ..deps import current_user, require_product
 from ..errors import ApiError
 from ..models import Kundali, User, utcnow
+from ..security import adult_dob
 
 router = APIRouter(prefix='/api/v1/products/{product}', tags=['kundali'])
 
@@ -41,11 +42,7 @@ def save_chart(db: Session, user: User, data: dict) -> Kundali:
     time_unknown = bool(data.get('time_unknown'))
     birth_time = '' if time_unknown else parse_birth_time(str(data.get('birth_time') or ''))
     if data.get('date_of_birth'):
-        try:
-            dob = date.fromisoformat(str(data['date_of_birth']))
-        except ValueError as exc:
-            raise ApiError(422, 'validation_error', 'Some fields are invalid.', {'date_of_birth': 'Use YYYY-MM-DD.'}) from exc
-        user.date_of_birth = dob
+        user.date_of_birth = adult_dob(str(data['date_of_birth']))
     dob = user.date_of_birth
     row = db.query(Kundali).filter(Kundali.user_id == user.id).first()
     if row is None:
@@ -83,7 +80,7 @@ def save_chart(db: Session, user: User, data: dict) -> Kundali:
     except AstrologicsError as exc:
         raise ApiError(422, 'validation_error', str(exc), {'place': str(exc)}) from exc
     except NavamshaError as exc:
-        raise ApiError(502, 'chart_unavailable', str(exc)) from exc
+        raise ApiError(503, 'chart_unavailable', str(exc)) from exc
     row.status = 'ready'
     row.error = ''
     row.chart = chart

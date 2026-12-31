@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import bcrypt
 import jwt
@@ -11,6 +11,18 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .errors import ApiError
 from .models import RefreshSession, User, utcnow
+
+
+def adult_dob(value: str) -> date:
+    try:
+        dob = date.fromisoformat(value)
+    except ValueError as exc:
+        raise ApiError(422, 'validation_error', 'Some fields are invalid.', {'date_of_birth': 'Use YYYY-MM-DD.'}) from exc
+    today = datetime.now(timezone.utc).date()
+    age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    if age < 18:
+        raise ApiError(422, 'underage', 'You must be 18 or older to use this app.')
+    return dob
 
 
 def hash_password(password: str) -> str:

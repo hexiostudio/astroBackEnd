@@ -122,3 +122,56 @@ class Kundali(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     user: Mapped[User] = relationship(back_populates='kundali')
+
+
+# The tables below hold no foreign keys to messages, so clearing a chat keeps its usage count.
+class Answer(Base):
+    """One row per user message that got a generated reply. This is what the monthly limit counts."""
+
+    __tablename__ = 'answers'
+
+    user_message_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    assistant_message_id: Mapped[str] = mapped_column(String(36))
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class Purchase(Base):
+    """Latest verified state of one App Store subscription."""
+
+    __tablename__ = 'purchases'
+
+    original_transaction_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    transaction_id: Mapped[str] = mapped_column(String(64))
+    product_id: Mapped[str] = mapped_column(String(120))
+    environment: Mapped[str] = mapped_column(String(20), default='')
+    purchased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    signed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_renew: Mapped[bool] = mapped_column(Boolean, default=True)
+    renewal_signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SocialIdentity(Base):
+    __tablename__ = 'social_identities'
+    __table_args__ = (UniqueConstraint('provider', 'subject'),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    provider: Mapped[str] = mapped_column(String(16))
+    subject: Mapped[str] = mapped_column(String(255))
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PasswordReset(Base):
+    __tablename__ = 'password_resets'
+
+    user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), default='')
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    window_count: Mapped[int] = mapped_column(Integer, default=0)

@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     astrologics_api_url: str = 'https://api.astrologics.in'
     kundali_mode: str = 'local'
     cors_origins: str = '*'
+    monthly_message_limit: int = 500
+    apple_bundle_id: str = 'com.hexio.astroshuklaji'
+    subscription_product_ids: str = 'com.astro.week,com.astro.month'
+    google_client_ids: str = ''
+    smtp_host: str = ''
+    smtp_port: int = 465
+    smtp_username: str = ''
+    smtp_password: str = ''
+    sendmail_path: str = '/usr/sbin/sendmail'
+    mail_from: str = 'no-reply@astro.photoaistudios.com'
 
 
 @lru_cache

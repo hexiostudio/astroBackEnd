@@ -1,14 +1,13 @@
-from datetime import date
-
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import current_user
-from ..errors import ApiError
-from ..models import User
-from ..security import user_payload
+from ..models import (
+    Answer, Conversation, Kundali, Message, PasswordReset, Purchase, RefreshSession, SocialIdentity, User,
+)
+from ..security import adult_dob, user_payload
 
 router = APIRouter(prefix='/api/v1', tags=['me'])
 
@@ -31,11 +30,20 @@ def patch_me(body: MePatch, db: Session = Depends(get_db), user: User = Depends(
     if body.gender is not None:
         user.gender = body.gender
     if body.date_of_birth:
-        try:
-            user.date_of_birth = date.fromisoformat(body.date_of_birth)
-        except ValueError as exc:
-            raise ApiError(422, 'validation_error', 'Some fields are invalid.', {'date_of_birth': 'Use YYYY-MM-DD.'}) from exc
+        user.date_of_birth = adult_dob(body.date_of_birth)
     db.add(user)
     db.commit()
     db.refresh(user)
     return user_payload(user)
+
+
+@router.delete('/me', status_code=204)
+def delete_me(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Delete the account and everything stored for it. An App Store subscription is cancelled in the App Store."""
+    chats = db.query(Conversation.id).filter(Conversation.user_id == user.id)
+    db.query(Message).filter(Message.conversation_id.in_(chats)).delete(synchronize_session=False)
+    for model in (Answer, Purchase, SocialIdentity, PasswordReset, RefreshSession, Kundali, Conversation):
+        db.query(model).filter(model.user_id == user.id).delete(synchronize_session=False)
+    db.query(User).filter(User.id == user.id).delete(synchronize_session=False)
+    db.commit()
+    return Response(status_code=204)

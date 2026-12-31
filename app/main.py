@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 from .db import Base, SessionLocal, engine
 from .errors import ApiError, api_error_handler
-from .routers import account, astro, auth, catalog, chat, kundali, me, places
+from .routers import account, astro, auth, catalog, chat, kundali, me, places, purchases, recovery
 from .seed import seed_guides
 
 
@@ -45,6 +45,8 @@ app.include_router(chat.router)
 app.include_router(kundali.router)
 app.include_router(account.router)
 app.include_router(astro.router)
+app.include_router(purchases.router)
+app.include_router(recovery.router)
 
 
 @app.get('/')

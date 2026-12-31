@@ -1,5 +1,3 @@
-from datetime import date, datetime, timezone
-
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
@@ -8,7 +6,7 @@ from ..db import get_db
 from ..deps import require_client_app
 from ..errors import ApiError
 from ..models import User
-from ..security import hash_password, issue_tokens, rotate_refresh, revoke_refresh, verify_password
+from ..security import adult_dob, hash_password, issue_tokens, rotate_refresh, revoke_refresh, verify_password
 
 router = APIRouter(prefix='/api/v1/auth', tags=['auth'])
 
@@ -36,18 +34,6 @@ class RefreshBody(BaseModel):
     refresh_token: str
 
 
-def _dob(value: str) -> date:
-    try:
-        dob = date.fromisoformat(value)
-    except ValueError as exc:
-        raise ApiError(422, 'validation_error', 'Some fields are invalid.', {'date_of_birth': 'Use YYYY-MM-DD.'}) from exc
-    today = datetime.now(timezone.utc).date()
-    age = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
-    if age < 18:
-        raise ApiError(422, 'underage', 'You must be 18 or older to use this app.')
-    return dob
-
-
 @router.post('/register')
 def register(body: RegisterBody, db: Session = Depends(get_db), _app: str = Depends(require_client_app)):
     email = body.email.lower()
@@ -57,7 +43,7 @@ def register(body: RegisterBody, db: Session = Depends(get_db), _app: str = Depe
         email=email,
         password_hash=hash_password(body.password),
         display_name=body.display_name.strip() or None,
-        date_of_birth=_dob(body.date_of_birth),
+        date_of_birth=adult_dob(body.date_of_birth),
         email_verified=False,
     )
     db.add(user)

@@ -16,4 +16,4 @@ def places(q: str = Query(default=''), _app: str = Depends(require_client_app)):
             return {'results': search_astrologics_places(q)}
         return {'results': search_places(q)}
     except (PlaceError, AstrologicsError) as exc:
-        raise ApiError(502, 'place_lookup_failed', str(exc)) from exc
+        raise ApiError(503, 'place_lookup_failed', str(exc)) from exc

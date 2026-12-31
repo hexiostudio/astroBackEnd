@@ -1,4 +1,5 @@
 from .models import Companion, Conversation, Message
+from .timefmt import iso_utc
 
 
 def companion_payload(companion: Companion) -> dict:
@@ -24,12 +25,11 @@ def conversation_payload(conversation: Conversation) -> dict:
 
 
 def message_payload(message: Message) -> dict:
-    created = message.created_at.isoformat().replace('+00:00', 'Z') if message.created_at else ''
     return {
         'id': message.id,
         'conversation_id': message.conversation_id,
         'author': message.author,
         'body': message.body,
         'liked': bool(message.liked),
-        'created_at': created,
+        'created_at': iso_utc(message.created_at) or '',
     }
