@@ -46,7 +46,8 @@ def verify_identity(provider: str, token: str, nonce: str = '') -> dict:
     except jwt.PyJWTError as exc:
         raise ApiError(422, 'invalid_identity_token', f'{provider.title()} sign-in could not be verified.') from exc
     claimed = str(claims.get('nonce') or '')
-    if claimed or nonce:
+    # Google's iOS library can add a nonce the app never sees, so only Apple tokens need it sent.
+    if nonce or (provider == 'apple' and claimed):
         # The app sends the raw nonce. Apple is given its SHA-256, Google the raw value.
         # Never accept the claim itself for Apple: anyone holding the token can read it.
         expected = hashlib.sha256(nonce.encode()).hexdigest() if provider == 'apple' else nonce

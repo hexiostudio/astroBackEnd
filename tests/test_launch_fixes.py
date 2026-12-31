@@ -370,8 +370,20 @@ def test_delete_me_removes_only_this_account(client, chat, apple, mailbox):
         assert db.query(RefreshSession).count() == 1
 
 
-def test_token_with_a_nonce_needs_the_nonce(client, identity):
+def test_apple_token_with_a_nonce_needs_the_nonce(client, identity):
     token = identity(nonce=hashlib.sha256(b'raw').hexdigest())
     assert _apple_login(client, token).status_code == 422  # a stolen token sent without its nonce
     assert _apple_login(client, token, nonce=hashlib.sha256(b'raw').hexdigest()).status_code == 422
     assert _apple_login(client, token, nonce='raw').status_code == 200
+
+
+def test_google_token_nonce_is_checked_only_when_sent(client, identity, monkeypatch):
+    monkeypatch.setattr(settings(), 'google_client_ids', 'g-client')
+    token = identity(iss='https://accounts.google.com', aud='g-client', email_verified=True, nonce='raw')
+
+    def login(**extra):
+        return client.post('/api/v1/auth/social/google', headers=HEADERS, json={'id_token': token, **extra})
+
+    assert login().status_code == 200
+    assert login(nonce='wrong').status_code == 422
+    assert login(nonce='raw').status_code == 200
